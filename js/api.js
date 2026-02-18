@@ -1,111 +1,107 @@
 ﻿// js/api.js
-// Centralized Sonarr API wrapper. Uses config.sonarrUrl + API key from config.js.
+// Sonarr API helpers + throttled stats loading + progress callbacks
 
 (function () {
 
-  if (!window.SONARR_CONFIG) {
-    console.error("SONARR_CONFIG is missing. Check config.js load order.");
-  }
+  const CONFIG = window.SONARR_CONFIG;
 
-  const BASE = window.SONARR_CONFIG?.sonarrUrl || "";
-  const API_KEY = window.SONARR_CONFIG?.apiKey || "";
+  const API_URL = CONFIG.apiUrl.replace(/\/$/, "");
+  const API_KEY = CONFIG.apiKey;
 
-  // Expose base URL globally for poster rendering
-  window.SonarrAPI = {
-    baseUrl: BASE
-  };
-
-  // ------------------------------------------------------------
-  //  GENERIC FETCH WRAPPER
-  // ------------------------------------------------------------
-  async function apiGet(path) {
-    const url = `${BASE}/api/v3/${path}`;
+  async function apiFetch(path) {
+    const url = `${API_URL}${path}`;
 
     const res = await fetch(url, {
-      headers: {
-        "X-Api-Key": API_KEY
-      }
+      headers: { "X-Api-Key": API_KEY }
     });
 
     if (!res.ok) {
-      throw new Error(`GET ${path} failed: ${res.status}`);
+      throw new Error(`API error ${res.status}`);
     }
 
     return res.json();
   }
 
-  // ------------------------------------------------------------
-  //  TAGS
-  // ------------------------------------------------------------
   async function loadTags() {
-    return apiGet("tag");
-  }
-
-  // ------------------------------------------------------------
-  //  LANGUAGES
-  // ------------------------------------------------------------
-  async function loadLanguages() {
-    const langs = await apiGet("language");
+    const tags = await apiFetch("/api/v3/tag");
     const map = {};
-    langs.forEach(l => {
-      map[l.id] = l.name;
-    });
+    tags.forEach(t => map[t.id] = t.label);
     return map;
   }
 
-  // ------------------------------------------------------------
-  //  SERIES + STATS (BATCHED)
-  // ------------------------------------------------------------
-  async function loadSeriesWithStats(onProgress) {
-    const series = await apiGet("series");
+  async function loadLanguages() {
+    const langs = await apiFetch("/api/v3/language");
+    const map = {};
+    langs.forEach(l => map[l.id] = l.name);
+    return map;
+  }
 
-    const total = series.length;
+  async function loadSeries() {
+    return apiFetch("/api/v3/series");
+  }
+
+  async function loadStatsForSeries(id) {
+    try {
+      const full = await apiFetch(`/api/v3/series/${id}`);
+      return full.statistics || {};
+    } catch {
+      return {};
+    }
+  }
+
+  // ⭐ NEW: progress callback
+  async function loadStatsInBatches(seriesList, batchSize = 20, onProgress = null) {
+    const results = {};
+    const total = seriesList.length;
     let loaded = 0;
 
-    const batchSize = 20;
-    const results = [];
+    for (let i = 0; i < seriesList.length; i += batchSize) {
+      const batch = seriesList.slice(i, i + batchSize);
 
-    for (let i = 0; i < series.length; i += batchSize) {
-      const batch = series.slice(i, i + batchSize);
-
-      const stats = await Promise.all(
-        batch.map(s => apiGet(`series/${s.id}`))
+      const statsBatch = await Promise.all(
+        batch.map(s => loadStatsForSeries(s.id))
       );
 
-      stats.forEach((full, idx) => {
-        const base = batch[idx];
-
-        results.push({
-          id: base.id,
-          title: base.title,
-          year: base.year,
-          network: base.network,
-          originalLanguage: base.originalLanguage,
-          monitored: base.monitored,
-          status: base.status,
-          added: base.added,
-          path: base.path,
-          images: base.images || [],
-
-          episodeCount: full.statistics?.episodeCount || 0,
-          fileCount: full.statistics?.episodeFileCount || 0,
-          sizeOnDisk: full.statistics?.sizeOnDisk || 0,
-          percentComplete: full.statistics?.percentOfEpisodes || 0
-        });
+      batch.forEach((s, idx) => {
+        results[s.id] = statsBatch[idx];
+        loaded++;
       });
 
-      loaded += batch.length;
       if (onProgress) onProgress(loaded, total);
     }
 
     return results;
   }
 
-  // ------------------------------------------------------------
-  //  EXPORT
-  // ------------------------------------------------------------
-  window.SonarrAPI.loadTags = loadTags;
-  window.SonarrAPI.loadLanguages = loadLanguages;
-  window.SonarrAPI.loadSeriesWithStats = loadSeriesWithStats;
+  async function loadSeriesWithStats(onProgress = null) {
+    const series = await loadSeries();
+    const statsMap = await loadStatsInBatches(series, 20, onProgress);
+
+    series.forEach(s => {
+      s.statistics = statsMap[s.id] || {};
+    });
+
+    return series;
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    let v = bytes;
+    while (v >= 1024 && i < units.length - 1) {
+      v /= 1024;
+      i++;
+    }
+    return `${v.toFixed(1)} ${units[i]}`;
+  }
+
+  window.SonarrAPI = {
+    API_URL,
+    loadTags,
+    loadLanguages,
+    loadSeriesWithStats,
+    formatBytes
+  };
 
 })();

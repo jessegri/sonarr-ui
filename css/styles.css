@@ -40,6 +40,7 @@ h1 {
   pointer-events: none;
 }
 
+/* Spinner */
 .loader {
   width: 48px;
   height: 48px;
@@ -60,6 +61,7 @@ h1 {
   font-weight: 600;
 }
 
+/* Progress Bar */
 #loadingProgressContainer {
   width: 300px;
   height: 10px;
@@ -132,7 +134,7 @@ h1 {
 }
 
 /* ----------------------------------------------
-   FILTER DRAWER (SLIDE-DOWN)
+   FILTER DRAWER (WITH SLIDE-DOWN ANIMATION)
    ---------------------------------------------- */
 
 .filter-toggle {
@@ -146,6 +148,7 @@ h1 {
   font-size: 14px;
 }
 
+/* Drawer container */
 .drawer {
   max-height: 0;
   overflow: hidden;
@@ -157,8 +160,9 @@ h1 {
   transition: max-height 0.35s ease, padding 0.35s ease;
 }
 
+/* Drawer open state */
 .drawer.open {
-  max-height: 1000px;
+  max-height: 1000px; /* plenty of room */
   padding: 15px;
 }
 
@@ -170,7 +174,7 @@ h1 {
 }
 
 .drawer-section label {
-  width: 160px;
+  width: 120px;
   font-weight: 600;
 }
 
@@ -195,7 +199,7 @@ h1 {
 }
 
 /* ----------------------------------------------
-   TOP BAR
+   TOP BAR (SEARCH + SELECTION TOGGLE)
    ---------------------------------------------- */
 
 .filters {
@@ -221,27 +225,6 @@ input, select {
 
 .selection-toggle.active {
   background: #d9534f;
-}
-
-/* ----------------------------------------------
-   TABLE CONTROLS (FILTER TOGGLE + SORT CONTROLS)
-   ---------------------------------------------- */
-
-.table-controls {
-  display: flex;
-  align-items: center;
-  gap: 30px; /* Comfortable spacing */
-  margin-bottom: 15px;
-}
-
-.sort-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.sort-controls label {
-  font-weight: 600;
 }
 
 /* ----------------------------------------------
@@ -272,8 +255,27 @@ th {
   background: #f0f0f0;
   border-bottom: 2px solid #ddd;
   font-weight: 600;
+  cursor: pointer;
   user-select: none;
   position: relative;
+}
+
+th.sort-asc::after {
+  content: " ▲";
+}
+
+th.sort-desc::after {
+  content: " ▼";
+}
+
+.resizer {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
 }
 
 td {
@@ -286,19 +288,21 @@ td {
 }
 
 /* ----------------------------------------------
-   POSTER COLUMN
+   CHECKBOX COLUMN
    ---------------------------------------------- */
 
-.lazy-poster {
-  width: 70px;
-  height: 105px;
-  object-fit: cover;
-  border-radius: 4px;
-  background: #ddd;
+.checkbox-cell {
+  width: 40px !important;
+  text-align: center;
+}
+
+.checkbox-cell input[type="checkbox"] {
+  transform: scale(1.2);
+  cursor: pointer;
 }
 
 /* ----------------------------------------------
-   SELECTED ROW
+   SELECTED ROW HIGHLIGHT
    ---------------------------------------------- */
 
 .row-selected {
@@ -306,30 +310,32 @@ td {
 }
 
 /* ----------------------------------------------
-   SOFT UPDATE HIGHLIGHT
+   POSTER (LAZY-LOADED)
    ---------------------------------------------- */
 
-@keyframes rowUpdateFlash {
-  0%   { background-color: #ffec8a; }
-  100% { background-color: white; }
-}
-
-.row-updated {
-  animation: rowUpdateFlash 1.2s ease-out;
+.lazy-poster {
+  width: 120px;
+  height: 180px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #ddd;
+  display: block;
 }
 
 /* ----------------------------------------------
-   DETAIL ROW (NO POSTER)
+   EXPANDABLE DETAIL ROW
    ---------------------------------------------- */
 
 .detail-row {
-  display: none;
   background: #fafafa;
   border-bottom: 1px solid #ddd;
+  overflow: hidden;
+  max-height: 0;
+  transition: max-height 0.25s ease;
 }
 
 .detail-row.open {
-  display: table-row;
+  max-height: 1000px;
 }
 
 .detail-content {
@@ -351,7 +357,7 @@ td {
 }
 
 .detail-meta div {
-  min-width: 200px;
+  min-width: 160px;
   font-size: 13px;
 }
 

@@ -1,327 +1,410 @@
 ﻿// js/ui-table.js
-// Table rendering, filtering, sorting, detail expansion, and selection logic.
+// Table rendering, dropdown-based sorting, filtering, and SOFT UPDATES.
 
 (function () {
 
-  const { STATE, COLUMNS } = window.SonarrState;
-  const {
-    toggleRowSelection,
-    updateCountIndicators
-  } = window.SonarrState;
+  const { STATE, saveSort } = window.SonarrState;
+
+  // ------------------------------------------------------------
+  //  COLUMN DEFINITIONS (poster always visible)
+  // ------------------------------------------------------------
+
+  const COLUMNS = [
+    { id: "poster", label: "", width: 90 },
+    { id: "title", label: "Title" },
+    { id: "year", label: "Release Year", width: 110 },
+    { id: "network", label: "Network Name", width: 140 },
+    { id: "language", label: "Original Language", width: 130 },
+    { id: "episodes", label: "Episode Count", width: 120 },
+    { id: "files", label: "Episode File Count", width: 150 },
+    { id: "size", label: "Size on Disk (GB)", width: 140 },
+    { id: "pct", label: "Percent Complete", width: 150 }
+  ];
 
   // ------------------------------------------------------------
   //  BUILD COLUMN MENU
   // ------------------------------------------------------------
+
   function buildColumnMenu() {
     const menu = STATE.dom.columnMenu;
-    if (!menu) return;
-
     menu.innerHTML = "";
 
     COLUMNS.forEach(col => {
-      if (col.id === "poster") return; // poster always visible
+      if (col.id === "poster") return; // always visible
 
-      const wrapper = document.createElement("div");
-      wrapper.className = "column-menu-item";
+      const wrapper = document.createElement("label");
+      wrapper.className = "column-toggle";
 
       const cb = document.createElement("input");
       cb.type = "checkbox";
-      cb.checked = STATE.COLUMN_VISIBILITY[col.id] ?? col.visible;
+      cb.checked = STATE.COLUMN_VISIBILITY[col.id] !== false;
+
       cb.addEventListener("change", () => {
         STATE.COLUMN_VISIBILITY[col.id] = cb.checked;
-        window.SonarrState.saveState();
+        window.SonarrState.saveColumns();
         buildHeaderRow();
         applyFilters();
       });
 
-      const label = document.createElement("label");
-      label.textContent = col.label;
-
       wrapper.appendChild(cb);
-      wrapper.appendChild(label);
+      wrapper.appendChild(document.createTextNode(" " + col.label));
       menu.appendChild(wrapper);
     });
   }
 
   // ------------------------------------------------------------
-  //  BUILD HEADER ROW
+  //  BUILD HEADER ROW (no sorting here anymore)
   // ------------------------------------------------------------
-  function buildHeaderRow() {
-    const header = STATE.dom.headerRow;
-    if (!header) return;
 
-    header.innerHTML = "";
+  function buildHeaderRow() {
+    const tr = STATE.dom.headerRow;
+    tr.innerHTML = "";
 
     COLUMNS.forEach(col => {
-      const visible = STATE.COLUMN_VISIBILITY[col.id] ?? col.visible;
-      if (!visible) return;
+      if (col.id !== "poster" && STATE.COLUMN_VISIBILITY[col.id] === false) return;
 
-      const cell = document.createElement("div");
-      cell.className = "header-cell";
-      cell.style.width = col.width + "px";
-      cell.textContent = col.label;
+      const th = document.createElement("th");
+      th.textContent = col.label;
+      if (col.width) th.style.width = col.width + "px";
 
-      header.appendChild(cell);
+      tr.appendChild(th);
     });
   }
 
   // ------------------------------------------------------------
-  //  APPLY FILTERS + SORTING → BUILD WORKING SET
+  //  SORTING (dropdown-based)
   // ------------------------------------------------------------
-  function applyFilters() {
-    const rows = STATE.dom.rows;
-    if (!rows) return;
 
-    const f = STATE.FILTERS;
-    const search = (f.search || "").toLowerCase();
+  function getSortValue(series, field) {
+    switch (field) {
 
-    let filtered = STATE.SERIES.slice();
+      // Basic
+      case "title": return series.title || "";
+      case "year": return series.year || 0;
+      case "network": return series.network || "";
+      case "language": return series.originalLanguage || "";
 
-    // Search filter
-    if (search) {
-      filtered = filtered.filter(s =>
-        s.title.toLowerCase().includes(search)
-      );
+      // Status
+      case "status": return series.status || "";
+      case "monitored": return series.monitored ? 1 : 0;
+
+      // Statistics
+      case "episodes": return series.statistics?.episodeCount || 0;
+      case "files": return series.statistics?.episodeFileCount || 0;
+      case "size": return series.statistics?.sizeOnDisk || 0;
+      case "pct": return series.statistics?.percentOfEpisodes || 0;
+
+      // Dates
+      case "added": return new Date(series.added || 0).getTime();
+
+      // Tags
+      case "tagCount": return (series.tags || []).length;
+      case "tagList": return (series.tags || []).join(",");
+
+      // Internal
+      case "id": return series.id;
+
+      default: return "";
     }
-
-    // Status filter
-    if (f.status) {
-      filtered = filtered.filter(s => s.status === f.status);
-    }
-
-    // Monitored filter
-    if (f.monitored) {
-      const want = f.monitored === "true";
-      filtered = filtered.filter(s => s.monitored === want);
-    }
-
-    // Advanced filters
-    filtered = applyAdvancedFilters(filtered, f);
-
-    // Sorting
-    filtered.sort((a, b) => sortSeries(a, b));
-
-    // Update working set count
-    STATE.WORKING_SET_COUNT = filtered.length;
-
-    // Update count indicators
-    updateCountIndicators();
-
-    // Render rows
-    renderRows(filtered);
   }
 
-  // ------------------------------------------------------------
-  //  ADVANCED FILTERS
-  // ------------------------------------------------------------
-  function applyAdvancedFilters(list, f) {
-    return list.filter(s => {
-      if (f.yearFilter && String(s.year) !== f.yearFilter) return false;
-      if (f.networkFilter && s.network !== f.networkFilter) return false;
-      if (f.languageFilter && s.originalLanguage !== f.languageFilter) return false;
-
-      if (f.completionFilter) {
-        const pct = Math.round(s.percentComplete || 0);
-        if (pct < Number(f.completionFilter)) return false;
-      }
-
-      if (f.epMin && s.episodeCount < Number(f.epMin)) return false;
-      if (f.epMax && s.episodeCount > Number(f.epMax)) return false;
-
-      if (f.fileMin && s.fileCount < Number(f.fileMin)) return false;
-      if (f.fileMax && s.fileCount > Number(f.fileMax)) return false;
-
-      if (f.sizeMin && s.sizeOnDisk < Number(f.sizeMin) * 1e9) return false;
-      if (f.sizeMax && s.sizeOnDisk > Number(f.sizeMax) * 1e9) return false;
-
-      if (f.addedStart && s.added < f.addedStart) return false;
-      if (f.addedEnd && s.added > f.addedEnd) return false;
-
-      return true;
-    });
-  }
-
-  // ------------------------------------------------------------
-  //  SORTING
-  // ------------------------------------------------------------
-  function sortSeries(a, b) {
+  function sortSeries(list) {
     const field = STATE.SORT_FIELD;
     const dir = STATE.SORT_DIRECTION === "asc" ? 1 : -1;
 
-    let va = a[field];
-    let vb = b[field];
+    return [...list].sort((a, b) => {
+      const va = getSortValue(a, field);
+      const vb = getSortValue(b, field);
 
-    if (va === undefined) va = "";
-    if (vb === undefined) vb = "";
-
-    if (typeof va === "string") va = va.toLowerCase();
-    if (typeof vb === "string") vb = vb.toLowerCase();
-
-    if (va < vb) return -1 * dir;
-    if (va > vb) return 1 * dir;
-    return 0;
+      if (va < vb) return -1 * dir;
+      if (va > vb) return 1 * dir;
+      return 0;
+    });
   }
 
   // ------------------------------------------------------------
-  //  RENDER ROWS
+  //  FILTERING
   // ------------------------------------------------------------
-  function renderRows(list) {
+
+  function applyFilters() {
     const rows = STATE.dom.rows;
     rows.innerHTML = "";
 
-    const visibleIds = [];
+    let list = STATE.SERIES;
 
-    list.forEach(series => {
-      visibleIds.push(series.id);
+    // Search
+    const q = STATE.dom.search.value.trim().toLowerCase();
+    if (q) list = list.filter(s => s.title.toLowerCase().includes(q));
 
-      const row = document.createElement("div");
-      row.className = "table-row";
+    // Status
+    const status = STATE.dom.status.value;
+    if (status) list = list.filter(s => s.status === status);
 
-      // Highlight if selected
-      if (STATE.SELECTED_IDS.has(series.id)) {
-        row.classList.add("selected");
-      }
-
-      // Row click → selection or detail
-      row.addEventListener("click", () => {
-        if (STATE.SELECT_MODE) {
-          toggleRowSelection(series.id);
-          row.classList.toggle("selected");
-          updateCountIndicators();
-        } else {
-          toggleDetailRow(series.id, row);
-        }
-      });
-
-      // Build cells
-      COLUMNS.forEach(col => {
-        const visible = STATE.COLUMN_VISIBILITY[col.id] ?? col.visible;
-        if (!visible) return;
-
-        const cell = document.createElement("div");
-        cell.className = "cell";
-        cell.style.width = col.width + "px";
-
-        switch (col.id) {
-
-          // ------------------------------------------------------------
-          //  POSTER (FINAL FIXED VERSION)
-          // ------------------------------------------------------------
-          case "poster": {
-            const posterObj = series.images?.find(i => i.coverType === "poster");
-
-            const base = window.SonarrAPI.baseUrl || "";
-            const posterUrl = posterObj
-              ? `${base}${posterObj.url}`
-              : `${base}/Content/Images/poster-dark.png`;
-
-            cell.innerHTML = `<img src="${posterUrl}" class="poster-img" />`;
-            break;
-          }
-
-          case "title":
-            cell.textContent = series.title;
-            break;
-
-          case "year":
-            cell.textContent = series.year || "";
-            break;
-
-          case "network":
-            cell.textContent = series.network || "";
-            break;
-
-          case "language":
-            cell.textContent = STATE.LANGUAGE_MAP[series.originalLanguage] || "";
-            break;
-
-          case "episodes":
-            cell.textContent = series.episodeCount;
-            break;
-
-          case "files":
-            cell.textContent = series.fileCount;
-            break;
-
-          case "size":
-            cell.textContent = (series.sizeOnDisk / 1e9).toFixed(1);
-            break;
-
-          case "pct":
-            cell.textContent = Math.round(series.percentComplete || 0) + "%";
-            break;
-        }
-
-        row.appendChild(cell);
-      });
-
-      rows.appendChild(row);
-    });
-
-    // Expose visible IDs for Select All
-    STATE.VISIBLE_IDS = visibleIds;
-  }
-
-  // ------------------------------------------------------------
-  //  DETAIL EXPANSION
-  // ------------------------------------------------------------
-  function toggleDetailRow(id, rowEl) {
-    const existing = rowEl.nextSibling;
-    if (existing && existing.classList.contains("detail-row")) {
-      existing.remove();
-      return;
+    // Monitored
+    const monitored = STATE.dom.monitored.value;
+    if (monitored) {
+      const want = monitored === "true";
+      list = list.filter(s => s.monitored === want);
     }
 
-    const detail = document.createElement("div");
-    detail.className = "detail-row";
-    detail.textContent = "Loading details…";
+    // Year
+    const year = document.getElementById("yearFilter").value;
+    if (year) list = list.filter(s => String(s.year) === year);
 
-    rowEl.insertAdjacentElement("afterend", detail);
+    // Network
+    const network = document.getElementById("networkFilter").value;
+    if (network) list = list.filter(s => s.network === network);
 
-    const series = STATE.SERIES.find(s => s.id === id);
-    if (series) {
-      detail.textContent = `
-        Status: ${series.status}
-        Added: ${series.added}
-        Path: ${series.path}
-      `;
-    }
-  }
+    // Language
+    const lang = document.getElementById("languageFilter").value;
+    if (lang) list = list.filter(s => s.originalLanguage === lang);
 
-  // ------------------------------------------------------------
-  //  SOFT UPDATES (background refresh)
-  // ------------------------------------------------------------
-  function applySoftUpdates(oldList, newList) {
-    const rows = STATE.dom.rows;
-    if (!rows) return;
-
-    const map = {};
-    newList.forEach(s => map[s.id] = s);
-
-    Array.from(rows.children).forEach(row => {
-      const id = extractSeriesId(row);
-      if (!id) return;
-
-      const updated = map[id];
-      if (!updated) return;
-
-      if (STATE.SELECTED_IDS.has(id)) {
-        row.classList.add("selected");
+    // Completion %
+    const pct = document.getElementById("completionFilter").value;
+    if (pct) {
+      if (pct === "100") {
+        list = list.filter(s => (s.statistics?.percentOfEpisodes || 0) === 100);
       } else {
-        row.classList.remove("selected");
+        const [min, max] = pct.split("-").map(Number);
+        list = list.filter(s => {
+          const p = s.statistics?.percentOfEpisodes || 0;
+          return p >= min && p <= max;
+        });
       }
+    }
+
+    // Episode count
+    const epMin = Number(document.getElementById("epMin").value || 0);
+    const epMax = Number(document.getElementById("epMax").value || Infinity);
+    list = list.filter(s => {
+      const c = s.statistics?.episodeCount || 0;
+      return c >= epMin && c <= epMax;
     });
 
-    updateCountIndicators();
+    // File count
+    const fileMin = Number(document.getElementById("fileMin").value || 0);
+    const fileMax = Number(document.getElementById("fileMax").value || Infinity);
+    list = list.filter(s => {
+      const c = s.statistics?.episodeFileCount || 0;
+      return c >= fileMin && c <= fileMax;
+    });
+
+    // Size
+    const sizeMin = Number(document.getElementById("sizeMin").value || 0) * 1e9;
+    const sizeMax = Number(document.getElementById("sizeMax").value || Infinity) * 1e9;
+    list = list.filter(s => {
+      const c = s.statistics?.sizeOnDisk || 0;
+      return c >= sizeMin && c <= sizeMax;
+    });
+
+    // Added date
+    const start = document.getElementById("addedStart").value;
+    const end   = document.getElementById("addedEnd").value;
+    if (start) {
+      const t = new Date(start).getTime();
+      list = list.filter(s => new Date(s.added).getTime() >= t);
+    }
+    if (end) {
+      const t = new Date(end).getTime();
+      list = list.filter(s => new Date(s.added).getTime() <= t);
+    }
+
+    // Tag filters
+    const activeTags = [...STATE.dom.tagFilters.querySelectorAll(".tag-chip.active")]
+      .map(el => Number(el.dataset.id));
+    if (activeTags.length > 0) {
+      list = list.filter(s => activeTags.every(t => s.tags.includes(t)));
+    }
+
+    // Sort
+    list = sortSeries(list);
+
+    // Render rows
+    list.forEach(s => {
+      const tr = buildRow(s);
+      rows.appendChild(tr);
+
+      const detail = buildDetailRow(s);
+      rows.appendChild(detail);
+    });
   }
 
-  function extractSeriesId(rowEl) {
-    return null; // Not needed with closure-based selection
+  // ------------------------------------------------------------
+  //  BUILD ROW (poster first)
+  // ------------------------------------------------------------
+
+  function buildRow(series) {
+    const tr = document.createElement("tr");
+    tr.dataset.id = series.id;
+
+    if (STATE.SELECTED_IDS.has(series.id)) {
+      tr.classList.add("row-selected");
+    }
+
+    COLUMNS.forEach(col => {
+      if (col.id !== "poster" && STATE.COLUMN_VISIBILITY[col.id] === false) return;
+
+      const td = document.createElement("td");
+
+      switch (col.id) {
+        case "poster":
+          const poster = series.images?.find(i => i.coverType === "poster")?.remoteUrl || "";
+          td.innerHTML = `<img class="lazy-poster" src="${poster}" alt="">`;
+          break;
+
+        case "title":
+          td.textContent = series.title;
+          td.style.cursor = "pointer";
+          td.addEventListener("click", () => toggleDetail(series.id));
+          break;
+
+        case "year":
+          td.textContent = series.year || "";
+          break;
+
+        case "network":
+          td.textContent = series.network || "";
+          break;
+
+        case "language":
+          td.textContent = series.originalLanguage || "";
+          break;
+
+        case "episodes":
+          td.textContent = series.statistics?.episodeCount || 0;
+          break;
+
+        case "files":
+          td.textContent = series.statistics?.episodeFileCount || 0;
+          break;
+
+        case "size":
+          td.textContent = ((series.statistics?.sizeOnDisk || 0) / 1e9).toFixed(1);
+          break;
+
+        case "pct":
+          const pct = series.statistics?.percentOfEpisodes || 0;
+          td.innerHTML = `
+            <div class="pct-bar">
+              <div class="pct-fill" style="width:${pct}%"></div>
+            </div>
+            <span class="pct-text">${pct}%</span>
+          `;
+          break;
+      }
+
+      tr.appendChild(td);
+    });
+
+    return tr;
+  }
+
+  // ------------------------------------------------------------
+  //  DETAIL ROW (no poster)
+  // ------------------------------------------------------------
+
+  function buildDetailRow(series) {
+    const tr = document.createElement("tr");
+    tr.className = "detail-row";
+    tr.dataset.detailFor = series.id;
+
+    const visibleCols = COLUMNS.filter(c =>
+      c.id === "poster" || STATE.COLUMN_VISIBILITY[c.id] !== false
+    ).length;
+
+    const td = document.createElement("td");
+    td.colSpan = visibleCols;
+
+    td.innerHTML = `
+      <div class="detail-content">
+        <h2>${series.title}</h2>
+        <div class="detail-meta">
+          <div><strong>Release Year:</strong> ${series.year || ""}</div>
+          <div><strong>Network Name:</strong> ${series.network || ""}</div>
+          <div><strong>Original Language:</strong> ${series.originalLanguage || ""}</div>
+          <div><strong>Episode Count:</strong> ${series.statistics?.episodeCount || 0}</div>
+          <div><strong>Episode File Count:</strong> ${series.statistics?.episodeFileCount || 0}</div>
+          <div><strong>Size on Disk:</strong> ${((series.statistics?.sizeOnDisk || 0) / 1e9).toFixed(1)} GB</div>
+          <div><strong>Date Added:</strong> ${series.added ? new Date(series.added).toLocaleDateString() : ""}</div>
+          <div><strong>Series Status:</strong> ${series.status || ""}</div>
+          <div><strong>Monitored State:</strong> ${series.monitored ? "Monitored" : "Not Monitored"}</div>
+          <div><strong>Number of Tags:</strong> ${(series.tags || []).length}</div>
+        </div>
+      </div>
+    `;
+
+    tr.appendChild(td);
+    return tr;
+  }
+
+  function toggleDetail(id) {
+    const row = STATE.dom.rows.querySelector(`tr[data-detail-for="${id}"]`);
+    if (!row) return;
+    row.classList.toggle("open");
+  }
+
+  // ------------------------------------------------------------
+  //  SOFT UPDATES
+  // ------------------------------------------------------------
+
+  function applySoftUpdates(oldList, newList) {
+    const oldMap = new Map(oldList.map(s => [s.id, s]));
+    const newMap = new Map(newList.map(s => [s.id, s]));
+
+    const viewportTop = window.scrollY;
+    const viewportBottom = viewportTop + window.innerHeight;
+
+    newList.forEach(series => {
+      const old = oldMap.get(series.id);
+      if (!old) return;
+
+      if (!seriesChanged(old, series)) return;
+
+      updateRow(series, { viewportTop, viewportBottom });
+    });
+
+    // Re-sort after updates
+    applyFilters();
+  }
+
+  function seriesChanged(a, b) {
+    return JSON.stringify(a) !== JSON.stringify(b);
+  }
+
+  function updateRow(series, viewport) {
+    const { viewportTop, viewportBottom } = viewport;
+
+    const tr = STATE.dom.rows.querySelector(`tr[data-id="${series.id}"]`);
+    const detail = STATE.dom.rows.querySelector(`tr[data-detail-for="${series.id}"]`);
+    if (!tr) return;
+
+    const rect = tr.getBoundingClientRect();
+    const rowTop = rect.top + window.scrollY;
+    const rowBottom = rowTop + rect.height;
+    const wasVisible = rowBottom >= viewportTop && rowTop <= viewportBottom;
+
+    const newRow = buildRow(series);
+    tr.replaceWith(newRow);
+
+    if (detail) {
+      const open = detail.classList.contains("open");
+      const newDetail = buildDetailRow(series);
+      if (open) newDetail.classList.add("open");
+      detail.replaceWith(newDetail);
+    }
+
+    newRow.classList.add("row-updated");
+    setTimeout(() => newRow.classList.remove("row-updated"), 1200);
+
+    if (wasVisible) {
+      newRow.scrollIntoView({ block: "nearest" });
+    }
   }
 
   // ------------------------------------------------------------
   //  EXPORT
   // ------------------------------------------------------------
+
   window.SonarrTable = {
     buildColumnMenu,
     buildHeaderRow,

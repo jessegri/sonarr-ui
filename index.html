@@ -1,83 +1,41 @@
 ﻿<!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
-  <meta charset="UTF-8" />
+  <meta charset="UTF-8">
   <title>Sonarr Series Browser</title>
-
-  <!-- Correct stylesheet path -->
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css">
 </head>
 
 <body>
 
-  <!-- Loading Overlay -->
-  <div id="loadingOverlay" class="loading-overlay">
-    <div class="loading-box">
-      <div id="loadingProgressText">Loading…</div>
-      <div class="loading-bar">
-        <div id="loadingProgressBar"></div>
-      </div>
-    </div>
+<!-- Fullscreen Loading Overlay -->
+<div id="loadingOverlay">
+  <div class="loader"></div>
+  <div class="loading-text">Loading…</div>
+
+  <div id="loadingProgressContainer">
+    <div id="loadingProgressBar"></div>
   </div>
 
-  <!-- Mini Progress (background refresh) -->
-  <div id="miniProgress" class="mini-progress hidden">
-    <div id="miniProgressText">Refreshing…</div>
-    <div class="mini-bar">
-      <div id="miniProgressBar"></div>
-    </div>
-  </div>
+  <div id="loadingProgressText">0 of 0 loaded</div>
+</div>
 
-  <!-- Toolbar -->
-  <div class="toolbar">
+<!-- Floating Mini Progress Bar -->
+<div id="miniProgress" class="hidden">
+  <div id="miniProgressBar"></div>
+  <span id="miniProgressText"></span>
+</div>
 
-    <!-- Selection Mode Toggle -->
-    <button id="selectionToggle" class="toolbar-btn">Select</button>
+<div id="main">
+  <h1>Sonarr Series Browser</h1>
 
-    <!-- Selection Tools (visible only in selection mode) -->
-    <div id="selectionTools" class="selection-tools hidden">
-      <button id="selectAllBtn" class="toolbar-btn">Select All</button>
-      <button id="clearSelectionBtn" class="toolbar-btn">Clear Selection</button>
-      <span id="selectedCount" class="count-indicator"></span>
-    </div>
-
-    <!-- Always-visible total count -->
-    <span id="totalCount" class="count-indicator"></span>
-
-    <!-- Sort Controls -->
-    <div class="sort-controls">
-      <label>Sort by:</label>
-      <select id="sortField">
-        <option value="title">Title</option>
-        <option value="year">Release Year</option>
-        <option value="network">Network</option>
-        <option value="language">Language</option>
-        <option value="episodes">Episode Count</option>
-        <option value="files">File Count</option>
-        <option value="size">Size on Disk</option>
-        <option value="pct">Percent Complete</option>
-      </select>
-
-      <select id="sortDirection">
-        <option value="asc">Asc</option>
-        <option value="desc">Desc</option>
-      </select>
-    </div>
-
-    <!-- Filter Drawer Toggle -->
-    <button id="toggleFilters" class="toolbar-btn">Filters ▾</button>
-
-  </div>
+  <!-- Filter Drawer Toggle -->
+  <button id="toggleFilters" class="filter-toggle">Filters ▾</button>
 
   <!-- Filter Drawer -->
-  <div id="filterDrawer" class="filter-drawer">
+  <div id="filterDrawer" class="drawer">
 
-    <div class="filter-section">
-      <label>Search</label>
-      <input id="search" type="text" placeholder="Search title…" />
-    </div>
-
-    <div class="filter-section">
+    <div class="drawer-section">
       <label>Status</label>
       <select id="status">
         <option value="">Any</option>
@@ -86,7 +44,7 @@
       </select>
     </div>
 
-    <div class="filter-section">
+    <div class="drawer-section">
       <label>Monitored</label>
       <select id="monitored">
         <option value="">Any</option>
@@ -95,28 +53,92 @@
       </select>
     </div>
 
-    <div id="tagFilters" class="filter-section"></div>
-    <div id="advancedFilters"></div>
+    <div class="drawer-section">
+      <label>Year</label>
+      <select id="yearFilter"></select>
+    </div>
+
+    <div class="drawer-section">
+      <label>Network</label>
+      <select id="networkFilter"></select>
+    </div>
+
+    <div class="drawer-section">
+      <label>Language</label>
+      <select id="languageFilter"></select>
+    </div>
+
+    <div class="drawer-section">
+      <label>Completion %</label>
+      <select id="completionFilter">
+        <option value="">Any</option>
+        <option value="0-24">0–24%</option>
+        <option value="25-49">25–49%</option>
+        <option value="50-74">50–74%</option>
+        <option value="75-99">75–99%</option>
+        <option value="100">100%</option>
+      </select>
+    </div>
+
+    <div class="drawer-section">
+      <label>Episode Count</label>
+      <input id="epMin" type="number" placeholder="Min">
+      <input id="epMax" type="number" placeholder="Max">
+    </div>
+
+    <div class="drawer-section">
+      <label>File Count</label>
+      <input id="fileMin" type="number" placeholder="Min">
+      <input id="fileMax" type="number" placeholder="Max">
+    </div>
+
+    <div class="drawer-section">
+      <label>Size on Disk (GB)</label>
+      <input id="sizeMin" type="number" placeholder="Min">
+      <input id="sizeMax" type="number" placeholder="Max">
+    </div>
+
+    <div class="drawer-section">
+      <label>Added Date</label>
+      <input id="addedStart" type="date">
+      <input id="addedEnd" type="date">
+    </div>
+
+    <h3>Tags</h3>
+    <div class="tag-container" id="tagFilters"></div>
 
   </div>
 
-  <!-- Column Menu -->
-  <div id="columnMenu" class="column-menu"></div>
-
-  <!-- Table -->
-  <div id="tableContainer" class="table-container">
-    <div id="headerRow" class="table-header"></div>
-    <div id="rows" class="table-rows"></div>
+  <!-- Top Bar: Search + Selection Toggle -->
+  <div class="filters">
+    <input id="search" placeholder="Search title…">
+    <button id="selectionToggle" class="selection-toggle">Select</button>
   </div>
 
-  <!-- Scripts (correct order is critical) -->
-  <script src="js/db.js"></script>
-  <script src="js/state.js"></script>
-  <script src="config.js"></script>
-  <script src="js/api.js"></script>
-  <script src="js/ui-filters.js"></script>
-  <script src="js/ui-table.js"></script>
-  <script src="js/app.js"></script>
+  <div id="columnMenu"></div>
+
+  <table>
+    <thead>
+      <tr id="headerRow"></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+
+<!-- Config first -->
+<script src="config.js"></script>
+
+<!-- Core API + state -->
+<script src="js/api.js"></script>
+<script src="js/state.js"></script>
+
+<!-- UI modules -->
+<script src="js/ui-filters.js"></script>
+<!-- <script src="js/ui-detail.js"></script> -->
+<script src="js/ui-table.js"></script>
+
+<!-- App bootstrap -->
+<script src="js/app.js"></script>
 
 </body>
 </html>

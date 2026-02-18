@@ -1,16 +1,14 @@
 ﻿// js/app.js
-// Main bootstrap using IndexedDB (SonarrDB) + in-memory working set.
-// Provides instant load, background refresh, soft updates, and selection tools.
+// Main bootstrap with caching, background refresh, soft updates, loading UI, and sort wiring.
 
 (function () {
   const {
     STATE,
     loadState,
     applySavedFiltersToInputs,
+    loadCache,
+    saveCache,
     toggleSelectMode,
-    selectAllVisible,
-    clearSelection,
-    updateCountIndicators,
     saveSort
   } = window.SonarrState;
 
@@ -33,11 +31,6 @@
     applySoftUpdates
   } = window.SonarrTable;
 
-  const DB = window.SonarrDB;
-
-  // ------------------------------------------------------------
-  //  DOM READY
-  // ------------------------------------------------------------
   document.addEventListener("DOMContentLoaded", async () => {
     const overlay   = document.getElementById("loadingOverlay");
     const bar       = document.getElementById("loadingProgressBar");
@@ -58,13 +51,10 @@
       rows:            document.getElementById("rows"),
       selectionToggle: document.getElementById("selectionToggle"),
       sortField:       document.getElementById("sortField"),
-      sortDirection:   document.getElementById("sortDirection"),
-      selectionTools:  document.getElementById("selectionTools"),
-      selectAllBtn:    document.getElementById("selectAllBtn"),
-      clearSelectionBtn: document.getElementById("clearSelectionBtn")
+      sortDirection:   document.getElementById("sortDirection")
     };
 
-    // Drawer toggle
+    // Filter drawer toggle
     const drawerBtn  = document.getElementById("toggleFilters");
     const drawer     = document.getElementById("filterDrawer");
     if (drawerBtn && drawer) {
@@ -74,11 +64,11 @@
       });
     }
 
-    // Load UI state (filters, sorting, column visibility, selection mode)
+    // Load persisted state
     loadState();
     applySavedFiltersToInputs();
 
-    // Sync sort dropdowns with state
+    // Sync sort dropdowns with persisted state
     if (STATE.dom.sortField) {
       STATE.dom.sortField.value = STATE.SORT_FIELD || "title";
     }
@@ -86,21 +76,12 @@
       STATE.dom.sortDirection.value = STATE.SORT_DIRECTION || "asc";
     }
 
+    // Wire sort dropdown events
     wireSortControls();
 
-    // ------------------------------------------------------------
-    //  HYDRATE FROM INDEXEDDB
-    // ------------------------------------------------------------
-    const cached = await DB.loadFullDataset();
-    const hasCachedSeries = cached.series && cached.series.length > 0;
+    const hasCache = loadCache();
 
-    if (hasCachedSeries) {
-      // Hydrate working set
-      STATE.SERIES       = cached.series;
-      STATE.TAG_DETAILS  = cached.tags || {};
-      STATE.LANGUAGE_MAP = cached.languages || {};
-
-      // Build UI instantly
+    if (hasCache && STATE.SERIES && STATE.SERIES.length > 0) {
       buildTagFilters();
       buildAdvancedFilters();
       buildColumnMenu();
@@ -109,16 +90,12 @@
       applyFilters();
 
       overlay.classList.add("hidden");
-      wireSelectionControls();
+      wireSelectionToggle();
 
-      // Background refresh
       mini.classList.remove("hidden");
       backgroundRefresh({ bar: miniBar, text: miniText, mini });
 
     } else {
-      // ------------------------------------------------------------
-      //  FIRST-TIME LOAD (NO CACHE)
-      // ------------------------------------------------------------
       const [tags, languages] = await Promise.all([
         loadTags(),
         loadLanguages()
@@ -134,16 +111,8 @@
       });
 
       STATE.SERIES = series;
+      saveCache();
 
-      // Save full dataset to IndexedDB
-      await DB.saveFullDataset({
-        series,
-        tags,
-        languages,
-        lastRefresh: Date.now()
-      });
-
-      // Build UI
       buildTagFilters();
       buildAdvancedFilters();
       buildColumnMenu();
@@ -152,13 +121,10 @@
       applyFilters();
 
       overlay.classList.add("hidden");
-      wireSelectionControls();
+      wireSelectionToggle();
     }
   });
 
-  // ------------------------------------------------------------
-  //  SORT CONTROLS
-  // ------------------------------------------------------------
   function wireSortControls() {
     const fieldEl = STATE.dom.sortField;
     const dirEl   = STATE.dom.sortDirection;
@@ -178,69 +144,6 @@
     });
   }
 
-  // ------------------------------------------------------------
-  //  SELECTION MODE + SELECT ALL + CLEAR SELECTION
-  // ------------------------------------------------------------
-  function wireSelectionControls() {
-    const toggleBtn = STATE.dom.selectionToggle;
-    const tools     = STATE.dom.selectionTools;
-    const selectAllBtn = STATE.dom.selectAllBtn;
-    const clearBtn     = STATE.dom.clearSelectionBtn;
-
-    if (!toggleBtn || !tools) return;
-
-    // Initial UI sync
-    syncSelectionUI();
-
-    // Toggle selection mode
-    toggleBtn.addEventListener("click", () => {
-      toggleSelectMode();
-      syncSelectionUI();
-      buildHeaderRow();
-      applyFilters();
-    });
-
-    // Select All
-    if (selectAllBtn) {
-      selectAllBtn.addEventListener("click", () => {
-        if (STATE.VISIBLE_IDS) {
-          selectAllVisible(STATE.VISIBLE_IDS);
-          updateCountIndicators();
-          applyFilters();
-        }
-      });
-    }
-
-    // Clear Selection
-    if (clearBtn) {
-      clearBtn.addEventListener("click", () => {
-        clearSelection();
-        updateCountIndicators();
-        applyFilters();
-      });
-    }
-  }
-
-  function syncSelectionUI() {
-    const toggleBtn = STATE.dom.selectionToggle;
-    const tools     = STATE.dom.selectionTools;
-
-    if (STATE.SELECT_MODE) {
-      toggleBtn.textContent = "Cancel Selection";
-      toggleBtn.classList.add("active");
-      tools.classList.remove("hidden");
-    } else {
-      toggleBtn.textContent = "Select";
-      toggleBtn.classList.remove("active");
-      tools.classList.add("hidden");
-    }
-
-    updateCountIndicators();
-  }
-
-  // ------------------------------------------------------------
-  //  BACKGROUND REFRESH
-  // ------------------------------------------------------------
   async function backgroundRefresh({ bar, text, mini }) {
     try {
       const oldSeries = STATE.SERIES || [];
@@ -256,21 +159,13 @@
         text.textContent = `${pct}%`;
       });
 
-      // Apply soft updates to working set
       applySoftUpdates(oldSeries, series);
 
-      // Update in-memory state
       STATE.TAG_DETAILS  = tags;
       STATE.LANGUAGE_MAP = languages;
       STATE.SERIES       = series;
 
-      // Update IndexedDB
-      await DB.saveFullDataset({
-        series,
-        tags,
-        languages,
-        lastRefresh: Date.now()
-      });
+      saveCache();
 
     } catch (e) {
       console.error("Background refresh failed:", e);
@@ -279,6 +174,34 @@
         mini.classList.add("hidden");
       }, 800);
     }
+  }
+
+  function wireSelectionToggle() {
+    const btn = STATE.dom.selectionToggle;
+    if (!btn) return;
+
+    if (STATE.SELECT_MODE) {
+      btn.textContent = "Cancel Selection";
+      btn.classList.add("active");
+    } else {
+      btn.textContent = "Select";
+      btn.classList.remove("active");
+    }
+
+    btn.addEventListener("click", () => {
+      toggleSelectMode();
+
+      if (STATE.SELECT_MODE) {
+        btn.textContent = "Cancel Selection";
+        btn.classList.add("active");
+      } else {
+        btn.textContent = "Select";
+        btn.classList.remove("active");
+      }
+
+      buildHeaderRow();
+      applyFilters();
+    });
   }
 
 })();

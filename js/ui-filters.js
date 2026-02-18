@@ -25,6 +25,7 @@
       `;
     }).join("");
 
+    // Wire click handlers
     el.querySelectorAll(".tag-chip").forEach(chip => {
       chip.addEventListener("click", () => {
         const id = Number(chip.dataset.id);
@@ -34,14 +35,14 @@
         STATE.FILTERS[key] = nowActive;
         trackFilterInput(key, nowActive);
 
-        buildTagFilters();
+        buildTagFilters(); // rebuild to reflect active state
         window.SonarrTable.applyFilters();
       });
     });
   }
 
   // ------------------------------------------------------------
-  //  ADVANCED FILTERS
+  //  ADVANCED FILTERS (year, network, language)
   // ------------------------------------------------------------
 
   function buildAdvancedFilters() {
@@ -49,6 +50,7 @@
     buildNetworkFilter();
     buildLanguageFilter();
 
+    // After building, restore saved values
     applySavedFiltersToInputs();
   }
 
@@ -80,7 +82,7 @@
   }
 
   // ------------------------------------------------------------
-  //  WIRE FILTER EVENTS
+  //  WIRE FILTER EVENTS (with persistence)
   // ------------------------------------------------------------
 
   function wireFilterEvents() {
@@ -110,6 +112,7 @@
       });
     });
 
+    // Search input should be responsive
     if (STATE.dom.search) {
       STATE.dom.search.addEventListener("input", () => {
         trackFilterInput("search", STATE.dom.search.value);
